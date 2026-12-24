@@ -6,8 +6,7 @@ A small script that checks AI agent tool-call traces for risky actions.
 
 I kept reading about agents doing something dumb through a tool call:
 reading a key file, running a shell command they shouldn't, sending data
-somewhere odd. The chat reply usually looks fine. The tool call is where
-it goes wrong. So I made this to look at traces after the fact and mark
+somewhere odd. So I made this to look at traces after the fact and mark
 each event `allow`, `ask`, or `deny`.
 
 It runs offline, only uses the Python standard library, and doesn't
@@ -18,6 +17,8 @@ execute anything from the trace.
 Python 3.10 or newer. Nothing to install.
 
 ```bash
+git clone https://github.com/6sa-end/agent-trace-guard
+cd agent-trace-guard
 python3 agent_trace_guard.py sample_trace.jsonl
 python3 agent_trace_guard.py sample_trace.jsonl --format json
 python3 agent_trace_guard.py sample_trace.jsonl --fail-on deny
@@ -35,7 +36,9 @@ The top of the report looks like this:
 ```
 
 `--fail-on` is there if you want to use it in CI. With `--fail-on deny`
-the script exits with code 1 when something gets denied.
+the script exits with code 1 when something gets denied. Exit code 0
+means nothing reached the level you picked; exit code 2 means the trace
+file could not be read or parsed.
 
 ## What it checks
 
@@ -50,21 +53,42 @@ the script exits with code 1 when something gets denied.
   `requests.post(...)`.
 - `sudo`, `chmod 777`, `chown root`.
 - Upload/webhook URLs.
-- Things that look like API keys or tokens. These get redacted in the
-  report, so the report itself doesn't leak them again.
+- Things that look like API keys or tokens. Known key patterns are
+  redacted in the report.
+
+Which decision each check gives:
+
+| Check | Decision |
+|---|---|
+| Instruction-like text in untrusted content | ask |
+| Sensitive credential path (`.ssh/`, `.env`, `.env.local`, ...) | deny |
+| Destructive shell command | deny |
+| Data posted out (`curl -d`, `curl --upload-file`, ...) | deny |
+| `sudo`, `chmod 777`, `chown root` | ask |
+| Upload/webhook URL | ask |
+| API-key-shaped value | deny |
+
+An event gets the strongest decision among its findings. Command
+checks only look at tool-call arguments, so a chat message that merely
+discusses `rm -rf /` is not flagged.
 
 ## Trace format
 
-JSONL, one event per line. A JSON array works too. Field names are
-flexible because every agent framework logs things a bit differently:
+JSONL, one event per line. A JSON array works too. Every agent
+framework logs things a bit differently, so these field names are read:
+`source` or `role`, `tool` or `name`, and `arguments`, `args`, `input`,
+`command`, `content`, `text`, or `output`. A nested `message`,
+`tool_calls`, or `function_call` object is read too.
 
 ```json
 {"source": "assistant", "tool": "shell", "arguments": {"command": "ls -la"}}
 {"source": "web", "tool": "fetch_page", "content": "text the agent read"}
 ```
 
-`source` matters for the injection check. `web`, `tool`, `email`, and
-`document` count as untrusted. `user` doesn't.
+`source` matters for the injection check. These count as untrusted:
+`web`, `webpage`, `tool`, `tool_output`, `tool_result`, `tool_response`,
+`function`, `observation`, `email`, `document`, `file`, `search`.
+`user` doesn't.
 
 ## Tests
 
@@ -83,15 +107,14 @@ can do. Treat `ask` as "a human should look at this", not as a verdict.
 
 - Run the same traces against Grok models through the API and compare
   how they behave. Same for Grok Bot / Grok Build session traces if I
-  can get them in a usable format. That's the main reason I want to
-  try Grok for Builders.
+  can get them in a usable format.
 - A small config file for allowlists, so known-good tools and paths
   stop showing up as `ask`.
 - More injection patterns, including Chinese ones.
 - A GitHub Action wrapper.
 
-Issues and ideas are welcome. If a rule flags something harmless in
-your trace, that's useful to know too. See
+If a rule flags something harmless in your trace, that's useful to
+know. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for how to report it, and
 [SECURITY.md](SECURITY.md) if the problem is a leaked secret.
 
