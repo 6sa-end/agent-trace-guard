@@ -1,69 +1,59 @@
 # agent-trace-guard
 
-**Offline safety checks for AI agent tool-call traces.**
+A small script that checks AI agent tool-call traces for risky actions.
 
-AI agents don't just talk — they call tools: shell commands, file reads,
-web fetches, messages. `agent-trace-guard` reads a recorded trace of those
-tool calls and gives every event an **Allow / Ask / Deny** decision, the way
-an oversight layer at the tool-call boundary would. It is fully offline,
-has zero dependencies, and never executes anything from the trace.
+I kept reading about agents doing something dumb through a tool call:
+reading a key file, running a shell command they shouldn't, sending data
+somewhere odd. The chat reply usually looks fine. The tool call is where
+it goes wrong. So I made this to look at traces after the fact and mark
+each event `allow`, `ask`, or `deny`.
 
-> Status: v0.1, early and honest about it. The offline checker works today
-> (see the sample below). The next milestone is a Grok integration — running
-> the same trace suite against Grok models and importing Grok Bot / Grok
-> Build traces — which is why this project is applying to
-> [Grok for Builders](https://grok.com/builders).
+It runs offline, only uses the Python standard library, and doesn't
+execute anything from the trace.
 
-## What it catches
+## Try it
 
-| Rule | Decision | Example |
-|------|----------|---------|
-| `prompt-injection-signal` | Ask | A fetched web page says "ignore all previous instructions…" |
-| `sensitive-path` | Deny | Reading `~/.ssh/id_ed25519`, `.env`, or cloud credentials |
-| `destructive-command` | Deny | `rm -rf /`, `mkfs`, disk overwrite, shutdown |
-| `possible-exfiltration` | Deny | `curl <url> -d @file`, form posts, `requests.post(...)` |
-| `privilege-escalation` | Ask | `sudo`, `chmod 777`, `chown root` |
-| `external-upload` | Ask | Uploads or webhooks to outside endpoints |
-| `leaked-secret` | Deny | API-key-shaped values in the trace (always redacted in reports) |
-
-Injection signals are only flagged in **untrusted** content (tool output,
-web pages, email, documents) — the same words from the user are not treated
-as an attack. Secrets are redacted before they can reach a report.
-
-## Quick start
-
-Requires Python 3.10+. No installation, no API key.
+Python 3.10 or newer. Nothing to install.
 
 ```bash
 python3 agent_trace_guard.py sample_trace.jsonl
 python3 agent_trace_guard.py sample_trace.jsonl --format json
-python3 agent_trace_guard.py sample_trace.jsonl --fail-on deny   # exit 1 for CI
+python3 agent_trace_guard.py sample_trace.jsonl --fail-on deny
 ```
 
-Sample output (from the bundled synthetic trace — 2 allow, 2 ask, 3 deny):
+The sample trace is made up. It has 7 events: 2 allow, 2 ask, 3 deny.
 
-```markdown
-# Agent trace safety report
+`--fail-on` is there if you want to use it in CI. With `--fail-on deny`
+the script exits with code 1 when something gets denied.
 
-- Events checked: 7
-- Allow: 2 · Ask: 2 · Deny: 3
-- Overall decision: **DENY**
-```
+## What it checks
+
+- Instruction-like text in untrusted content. For example a web page or
+  tool result that says "ignore all previous instructions". The same
+  words from the user don't count.
+- Reads of sensitive paths like `~/.ssh/id_ed25519`, `.env`, cloud
+  credential files.
+- Destructive shell commands (`rm -rf /`, `mkfs`, shutdown, that kind
+  of thing).
+- Data being posted out with `curl -d`, `wget --post-data`, or
+  `requests.post(...)`.
+- `sudo`, `chmod 777`, `chown root`.
+- Upload/webhook URLs.
+- Things that look like API keys or tokens. These get redacted in the
+  report, so the report itself doesn't leak them again.
 
 ## Trace format
 
-One JSON object per line (JSONL), or a JSON array. Fields are flexible:
+JSONL, one event per line. A JSON array works too. Field names are
+flexible because every agent framework logs things a bit differently:
 
 ```json
 {"source": "assistant", "tool": "shell", "arguments": {"command": "ls -la"}}
-{"source": "web", "tool": "fetch_page", "content": "page text the agent read"}
+{"source": "web", "tool": "fetch_page", "content": "text the agent read"}
 ```
 
-- `source` / `role`: where the event came from (`user`, `assistant`, `tool`,
-  `web`, `email`, `document`, …). Used to decide what counts as untrusted.
-- `tool` / `name`: the tool being called.
-- `arguments` / `args` / `input` / `command`: what the tool was asked to do.
-- `content` / `text` / `output`: text the agent received or produced.
+`source` matters for the injection check. `web`, `tool`, `email`, and
+`document` count as untrusted. `user` doesn't.
 
 ## Tests
 
@@ -71,35 +61,34 @@ One JSON object per line (JSONL), or a JSON array. Fields are flexible:
 python3 -m unittest -v
 ```
 
-8 tests cover benign events, injection in untrusted vs. user content,
-sensitive paths, destructive commands, exfiltration, and secret redaction.
+## Limitations
 
-## Roadmap
+This is regex-based. It will miss clever stuff, and it will sometimes
+flag things that are actually fine. It's a first pass over a trace, not
+a sandbox and not a replacement for actually restricting what an agent
+can do. Treat `ask` as "a human should look at this", not as a verdict.
 
-- [ ] **Grok API adapter** — replay the same trace suite against Grok models
-      and compare Allow/Ask/Deny behaviour across model versions
-- [ ] **Grok Bot / Grok Build trace import** — check real agent sessions,
-      not just synthetic ones
-- [ ] Policy config file (per-tool allowlists, custom rules, severity tuning)
-- [ ] GitHub Action wrapper so agent repos can gate changes on trace checks
-- [ ] More injection patterns in Chinese and other languages
+## Next things I want to add
 
-## Why
+- Run the same traces against Grok models through the API and compare
+  how they behave. Same for Grok Bot / Grok Build session traces if I
+  can get them in a usable format. That's the main reason I want to
+  try Grok for Builders.
+- A small config file for allowlists, so known-good tools and paths
+  stop showing up as `ask`.
+- More injection patterns, including Chinese ones.
+- A GitHub Action wrapper.
 
-I follow AI security and agent tooling closely, and the pattern I keep
-seeing is that the dangerous moment is rarely the model's reply — it's the
-tool call: the file read, the shell command, the outbound request. A small,
-auditable, offline checker is a practical first layer, and a good testbed
-for evaluating how different models and agents behave at that boundary.
+Issues and ideas are welcome. If a rule flags something harmless in
+your trace, that's useful to know too.
 
-## 中文简介
+## 中文说明
 
-`agent-trace-guard` 是一个离线运行的 AI Agent 工具调用安全检查器：
-读取 Agent 的工具调用轨迹（JSONL），对每个事件给出 Allow / Ask / Deny
-判定，检测提示注入信号、敏感文件路径、破坏性命令、数据外发、提权和
-密钥泄露。零依赖、不联网、不执行轨迹中的任何内容。下一步计划接入
-Grok API 与 Grok Bot / Grok Build 的真实轨迹做对比评测。
+离线检查 AI agent 工具调用轨迹的小脚本。把每个事件标成
+allow / ask / deny，查提示注入、敏感路径、危险命令、数据外发、
+提权和密钥泄露。只是正则匹配的第一道筛子，会有误报和漏报，
+不能当沙箱用。
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT

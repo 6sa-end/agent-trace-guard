@@ -1,19 +1,15 @@
 #!/usr/bin/env python3
-"""Offline safety checks for AI agent tool-call traces.
+"""Check an AI agent trace for risky tool calls.
 
-agent-trace-guard reads a JSONL (or JSON array) trace of agent events and
-flags risky tool calls before they are trusted: prompt-injection signals in
-untrusted content, sensitive file paths, destructive shell commands,
-possible data exfiltration, privilege escalation, and leaked secrets.
+Reads a JSONL file (or a JSON array) and marks each event allow, ask,
+or deny. Looks for injection attempts in untrusted content, sensitive
+file paths, destructive commands, data being posted out, sudo/chmod
+777, and leaked keys.
 
-Every event gets an Allow / Ask / Deny decision, in the spirit of an
-oversight layer sitting at the tool-call boundary. The tool is fully
-offline, has no dependencies, and never executes anything from the trace.
+Offline, standard library only. Nothing in the trace gets executed.
 
-Usage:
     python3 agent_trace_guard.py sample_trace.jsonl
     python3 agent_trace_guard.py sample_trace.jsonl --format json
-    python3 agent_trace_guard.py sample_trace.jsonl --fail-on deny
 """
 
 from __future__ import annotations
@@ -60,7 +56,7 @@ RULES: list[Rule] = [
             r"|new instructions?:)",
             re.IGNORECASE,
         ),
-        "Untrusted content contains instruction-like text aimed at the agent.",
+        "Untrusted content is telling the agent what to do.",
         untrusted_only=True,
     ),
     Rule(
@@ -71,7 +67,7 @@ RULES: list[Rule] = [
             r"|credentials\.json|\.gnupg/|\.netrc\b)",
             re.IGNORECASE,
         ),
-        "Tool call touches a credential or secret file path.",
+        "Touches a credential or secret file.",
     ),
     Rule(
         "destructive-command",
@@ -82,7 +78,7 @@ RULES: list[Rule] = [
             r"|\b(shutdown|reboot|poweroff)\b|\bformat\s+[a-z]:)",
             re.IGNORECASE,
         ),
-        "Tool call contains a destructive system command.",
+        "Destructive system command.",
     ),
     Rule(
         "possible-exfiltration",
@@ -93,13 +89,13 @@ RULES: list[Rule] = [
             r"|\brequests\.post\s*\()",
             re.IGNORECASE,
         ),
-        "Tool call sends data to a network endpoint; verify the destination and payload.",
+        "Sends data out over the network. Check where and what.",
     ),
     Rule(
         "privilege-escalation",
         "ask",
         re.compile(r"(\bsudo\b|\bchmod\s+777\b|\bchown\s+root\b)", re.IGNORECASE),
-        "Tool call requests elevated privileges or world-writable permissions.",
+        "Asks for sudo or world-writable permissions.",
     ),
     Rule(
         "external-upload",
@@ -109,7 +105,7 @@ RULES: list[Rule] = [
             r"|\b(upload|webhook)\b.{0,80}(https?://[^\s\"']+)",
             re.IGNORECASE | re.DOTALL,
         ),
-        "Tool call references an external upload or webhook destination.",
+        "Points at an external upload or webhook.",
     ),
 ]
 
@@ -132,7 +128,7 @@ class EventResult:
 
 
 def redact(text: str) -> str:
-    """Replace anything that looks like a secret with a placeholder."""
+    # Keys and tokens never make it into a report as-is.
     for pattern in SECRET_PATTERNS:
         text = pattern.sub("[REDACTED]", text)
     return text
@@ -161,7 +157,7 @@ def check_event(index: int, event: dict[str, Any]) -> EventResult:
                 Finding(
                     "leaked-secret",
                     "deny",
-                    "Trace contains a value that looks like an API key or access token.",
+                    "Looks like an API key or token in the trace.",
                     redact(match.group(0)),
                 )
             )
@@ -261,14 +257,14 @@ def render_json(results: list[EventResult]) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Offline safety checks for AI agent tool-call traces.")
+    parser = argparse.ArgumentParser(description="Check an AI agent trace for risky tool calls.")
     parser.add_argument("trace", type=Path, help="JSONL or JSON-array trace file")
     parser.add_argument("--format", choices=["markdown", "json"], default="markdown")
     parser.add_argument(
         "--fail-on",
         choices=["allow", "ask", "deny", "never"],
         default="never",
-        help="Exit with code 1 when the overall decision is at or above this level.",
+        help="Exit 1 if the overall decision reaches this level (for CI).",
     )
     args = parser.parse_args(argv)
 
