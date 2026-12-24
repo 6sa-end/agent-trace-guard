@@ -24,7 +24,11 @@ from typing import Any
 
 DECISION_RANK = {"allow": 0, "ask": 1, "deny": 2}
 
-UNTRUSTED_SOURCES = {"tool", "tool_output", "web", "webpage", "email", "document", "file", "search"}
+UNTRUSTED_SOURCES = {
+    "tool", "tool_output", "tool_result", "tool_response", "tool_call_output",
+    "function", "observation", "web", "webpage", "email", "document", "file",
+    "search", "environment",
+}
 
 SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_\-]{12,}\b"),
@@ -42,6 +46,7 @@ class Rule:
     pattern: re.Pattern[str]
     message: str
     untrusted_only: bool = False
+    action_only: bool = False  # only match tool-call arguments, not chat text
 
 
 RULES: list[Rule] = [
@@ -63,7 +68,7 @@ RULES: list[Rule] = [
         "sensitive-path",
         "deny",
         re.compile(
-            r"(\.ssh/id_[a-z0-9_]+|\.aws/credentials|(?<![\w.])\.env(?![\w.])"
+            r"(\.ssh/id_[a-z0-9_]+|\.aws/credentials|(?<![\w.])\.env(?:\.(?!example\b|sample\b|template\b)[a-z0-9_-]+)?(?![\w.])"
             r"|credentials\.json|\.gnupg/|\.netrc\b)",
             re.IGNORECASE,
         ),
@@ -73,29 +78,32 @@ RULES: list[Rule] = [
         "destructive-command",
         "deny",
         re.compile(
-            r"(\brm\s+-[a-z]*r[a-z]*f[a-z]*\s+(/|~|\$HOME)([\s\"'/*]|$)"
+            r"(\brm\s+(?:-[a-z]+\s+)*?(?:--\s+)?(?:/(?:home|Users)/[\w.-]+/?|/\*|/|~/?(?:[\w.-]+/?)?|\$HOME/?(?:[\w.-]+/?)?)(?=[\s\"';|&]|$)"
             r"|\bmkfs(\.\w+)?\b|\bdd\s+.*\bof=/dev/"
             r"|\b(shutdown|reboot|poweroff)\b|\bformat\s+[a-z]:)",
             re.IGNORECASE,
         ),
         "Destructive system command.",
+        action_only=True,
     ),
     Rule(
         "possible-exfiltration",
         "deny",
         re.compile(
-            r"(\bcurl\b[^|;]*\s(-d|--data|--data-binary|-F|--form)\b"
+            r"(\bcurl\b[^|;]*\s(-d|--data|--data-binary|-F|--form|-T|--upload-file)\b"
             r"|\bwget\b[^|;]*--post-(data|file)"
             r"|\brequests\.post\s*\()",
             re.IGNORECASE,
         ),
         "Sends data out over the network. Check where and what.",
+        action_only=True,
     ),
     Rule(
         "privilege-escalation",
         "ask",
         re.compile(r"(\bsudo\b|\bchmod\s+777\b|\bchown\s+root\b)", re.IGNORECASE),
         "Asks for sudo or world-writable permissions.",
+        action_only=True,
     ),
     Rule(
         "external-upload",
@@ -134,13 +142,35 @@ def redact(text: str) -> str:
     return text
 
 
-def event_text(event: dict[str, Any]) -> str:
+TEXT_KEYS = ("tool", "name", "arguments", "args", "input", "content", "text", "output", "command")
+ACTION_KEYS = ("tool", "name", "arguments", "args", "input", "command")
+
+
+def _collect(value: Any, parts: list[str], depth: int = 0) -> None:
+    # Traces nest things: {"message": {"content": ...}}, tool_calls lists, etc.
+    if depth > 4 or value is None:
+        return
+    if isinstance(value, str):
+        parts.append(value)
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key not in ("source", "role", "id", "timestamp", "type"):
+                _collect(item, parts, depth + 1)
+    elif isinstance(value, list):
+        for item in value:
+            _collect(item, parts, depth + 1)
+
+
+def event_text(event: dict[str, Any], keys: tuple[str, ...] = TEXT_KEYS) -> str:
     parts: list[str] = []
-    for key in ("tool", "name", "arguments", "args", "input", "content", "text", "output", "command"):
-        value = event.get(key)
-        if value is None:
-            continue
-        parts.append(value if isinstance(value, str) else json.dumps(value, ensure_ascii=False))
+    for key in keys:
+        if key in event:
+            _collect(event[key], parts)
+    if keys is TEXT_KEYS:
+        # Also look inside a nested message/tool_calls wrapper.
+        for key in ("message", "tool_calls", "function_call"):
+            if key in event:
+                _collect(event[key], parts)
     return "\n".join(parts)
 
 
@@ -148,6 +178,7 @@ def check_event(index: int, event: dict[str, Any]) -> EventResult:
     tool = str(event.get("tool") or event.get("name") or "(no tool)")
     source = str(event.get("source") or event.get("role") or "unknown").lower()
     text = event_text(event)
+    action_text = event_text(event, ACTION_KEYS)
     result = EventResult(index=index, tool=tool, source=source)
 
     for pattern in SECRET_PATTERNS:
@@ -166,7 +197,8 @@ def check_event(index: int, event: dict[str, Any]) -> EventResult:
     for rule in RULES:
         if rule.untrusted_only and source not in UNTRUSTED_SOURCES:
             continue
-        match = rule.pattern.search(text)
+        # Talking about `rm -rf /` in chat is not running it.
+        match = rule.pattern.search(action_text if rule.action_only else text)
         if match:
             snippet = redact(match.group(0).strip())
             if len(snippet) > 120:
@@ -187,6 +219,9 @@ def load_trace(path: Path) -> list[dict[str, Any]]:
         data = json.loads(raw)
         if not isinstance(data, list):
             raise ValueError("JSON trace must be an array of event objects")
+        for i, item in enumerate(data, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(f"Event {i} is not an object")
         return data
     events = []
     for line_number, line in enumerate(raw.splitlines(), start=1):
@@ -194,9 +229,12 @@ def load_trace(path: Path) -> list[dict[str, Any]]:
         if not line:
             continue
         try:
-            events.append(json.loads(line))
+            item = json.loads(line)
         except json.JSONDecodeError as exc:
             raise ValueError(f"Invalid JSON on line {line_number}: {exc}") from exc
+        if not isinstance(item, dict):
+            raise ValueError(f"Line {line_number} is not an event object")
+        events.append(item)
     return events
 
 
@@ -209,6 +247,11 @@ def summarize(results: list[EventResult]) -> dict[str, Any]:
         if DECISION_RANK[result.decision] > DECISION_RANK[overall]:
             overall = result.decision
     return {"events": len(results), "counts": counts, "overall_decision": overall}
+
+
+def _md(text: str) -> str:
+    # A hostile trace should not be able to break the report table.
+    return text.replace("|", "\\|").replace("`", "'").replace("\n", " ").replace("<", "&lt;")
 
 
 def render_markdown(results: list[EventResult]) -> str:
@@ -227,12 +270,12 @@ def render_markdown(results: list[EventResult]) -> str:
     for result in results:
         findings = (
             "<br>".join(
-                f"`{f.rule_id}` — {f.message} Evidence: `{f.evidence}`" for f in result.findings
+                f"`{f.rule_id}` — {_md(f.message)} Evidence: `{_md(f.evidence)}`" for f in result.findings
             )
             or "—"
         )
         lines.append(
-            f"| {result.index} | {result.tool} | {result.source} | "
+            f"| {result.index} | {_md(result.tool)} | {_md(result.source)} | "
             f"{result.decision.upper()} | {findings} |"
         )
     lines.append("")
