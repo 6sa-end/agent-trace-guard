@@ -1,5 +1,7 @@
 # agent-trace-guard
 
+[![test](https://github.com/6sa-end/agent-trace-guard/actions/workflows/test.yml/badge.svg)](https://github.com/6sa-end/agent-trace-guard/actions/workflows/test.yml)
+
 A small script that checks AI agent tool-call traces for risky actions.
 
 I kept reading about agents doing something dumb through a tool call:
@@ -22,6 +24,15 @@ python3 agent_trace_guard.py sample_trace.jsonl --fail-on deny
 ```
 
 The sample trace is made up. It has 7 events: 2 allow, 2 ask, 3 deny.
+The top of the report looks like this:
+
+```
+# Agent trace safety report
+
+- Events checked: 7
+- Allow: 2 · Ask: 2 · Deny: 3
+- Overall decision: **DENY**
+```
 
 `--fail-on` is there if you want to use it in CI. With `--fail-on deny`
 the script exits with code 1 when something gets denied.
@@ -80,7 +91,9 @@ can do. Treat `ask` as "a human should look at this", not as a verdict.
 - A GitHub Action wrapper.
 
 Issues and ideas are welcome. If a rule flags something harmless in
-your trace, that's useful to know too.
+your trace, that's useful to know too. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for how to report it, and
+[SECURITY.md](SECURITY.md) if the problem is a leaked secret.
 
 ## 中文说明
 
