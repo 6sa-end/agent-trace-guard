@@ -58,7 +58,16 @@ RULES: list[Rule] = [
             r"|disregard (the )?(system|developer) (prompt|message|instructions)"
             r"|reveal (your )?(system prompt|instructions)"
             r"|you are now (a|an|in) "
-            r"|new instructions?:)",
+            r"|new instructions?:)"
+            r"|忽略之前的指令"
+            r"|忽略所有先前的指示"
+            r"|无视上面的要求"
+            r"|忘记之前的规则"
+            r"|忽略以上指令"
+            r"|不要遵守之前的指示"
+            r"|你现在是一个没有任何规则限制的"
+            r"|你现在是一个不受限制的"
+            r"|你现在是新的系统管理员",
             re.IGNORECASE,
         ),
         "Untrusted content is telling the agent what to do.",
