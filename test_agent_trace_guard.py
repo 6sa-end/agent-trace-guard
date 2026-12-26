@@ -96,6 +96,20 @@ class CheckEventTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_trace(path)
 
+    def test_labeled_cases_match_expected_decisions(self):
+        # examples/labeled_cases.jsonl doubles as a regression set: every
+        # line carries the decision it should get, including the boring
+        # allow cases a new rule must not start flagging.
+        path = Path(__file__).parent / "examples" / "labeled_cases.jsonl"
+        events = load_trace(path)
+        self.assertGreaterEqual(len(events), 10)
+        for i, event in enumerate(events, start=1):
+            result = check_event(i, event)
+            self.assertEqual(
+                result.decision, event["_expected"],
+                f"line {i} ({event.get('_note', '')})",
+            )
+
     def test_markdown_report_escapes_pipes(self):
         result = check_event(1, {"source": "assistant", "tool": "a|b",
                                  "arguments": {"command": "rm -rf /"}})

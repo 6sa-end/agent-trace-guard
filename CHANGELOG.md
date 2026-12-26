@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Added `examples/labeled_cases.jsonl`: 18 made-up events labeled with
+  the decision each should get. The tests now check all of them, so
+  rule changes that break a normal case fail loudly.
+- `curl ... | sh` is now denied instead of allowed, and posting to
+  `localhost` no longer counts as sending data out.
+
 - Rewrote the README in plainer words and added a limitations section.
   The first version read like a product pitch, which it isn't.
 - Added CONTRIBUTING.md, SECURITY.md, issue and pull request templates,

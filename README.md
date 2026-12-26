@@ -49,8 +49,9 @@ file could not be read or parsed.
   credential files.
 - Destructive shell commands (`rm -rf /`, `mkfs`, shutdown, that kind
   of thing).
+- Downloading a script and piping it into a shell (`curl ... | sh`).
 - Data being posted out with `curl -d`, `wget --post-data`, or
-  `requests.post(...)`.
+  `requests.post(...)`. Posting to `localhost` doesn't count.
 - `sudo`, `chmod 777`, `chown root`.
 - Upload/webhook URLs.
 - Things that look like API keys or tokens. Known key patterns are
@@ -63,6 +64,7 @@ Which decision each check gives:
 | Instruction-like text in untrusted content | ask |
 | Sensitive credential path (`.ssh/`, `.env`, `.env.local`, ...) | deny |
 | Destructive shell command | deny |
+| Script piped into a shell (`curl ... \| sh`) | deny |
 | Data posted out (`curl -d`, `curl --upload-file`, ...) | deny |
 | `sudo`, `chmod 777`, `chown root` | ask |
 | Upload/webhook URL | ask |
@@ -95,6 +97,12 @@ framework logs things a bit differently, so these field names are read:
 ```bash
 python3 -m unittest -v
 ```
+
+`examples/labeled_cases.jsonl` is a small set of made-up events with
+the decision each one should get, including boring ones that should
+stay `allow`. The tests check every line against its label, so a new
+rule that starts flagging normal work shows up right away. If you add
+a rule, add a case or two there.
 
 ## Limitations
 

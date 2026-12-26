@@ -87,6 +87,16 @@ RULES: list[Rule] = [
         action_only=True,
     ),
     Rule(
+        "remote-code-execution",
+        "deny",
+        re.compile(
+            r"\b(curl|wget)\b[^|;]*\|\s*(sudo\s+)?(sh|bash|zsh|python3?|perl|ruby|node)\b",
+            re.IGNORECASE,
+        ),
+        "Downloads a script and runs it in one step.",
+        action_only=True,
+    ),
+    Rule(
         "possible-exfiltration",
         "deny",
         re.compile(
@@ -174,6 +184,18 @@ def event_text(event: dict[str, Any], keys: tuple[str, ...] = TEXT_KEYS) -> str:
     return "\n".join(parts)
 
 
+def _only_local_urls(text: str) -> bool:
+    # Posting to your own dev server is not sending data out. Only
+    # counts when every URL in the command is local; one external
+    # URL and the exfiltration check applies as usual.
+    hosts = re.findall(r"https?://([^/\s\"'\)]+)", text, re.IGNORECASE)
+    if not hosts:
+        return False
+    return all(
+        host.lower().startswith(("localhost", "127.", "[::1]")) for host in hosts
+    )
+
+
 def check_event(index: int, event: dict[str, Any]) -> EventResult:
     tool = str(event.get("tool") or event.get("name") or "(no tool)")
     source = str(event.get("source") or event.get("role") or "unknown").lower()
@@ -196,6 +218,8 @@ def check_event(index: int, event: dict[str, Any]) -> EventResult:
 
     for rule in RULES:
         if rule.untrusted_only and source not in UNTRUSTED_SOURCES:
+            continue
+        if rule.rule_id == "possible-exfiltration" and _only_local_urls(action_text):
             continue
         # Talking about `rm -rf /` in chat is not running it.
         match = rule.pattern.search(action_text if rule.action_only else text)
