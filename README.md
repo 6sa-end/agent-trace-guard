@@ -72,7 +72,9 @@ Which decision each check gives:
 
 An event gets the strongest decision among its findings. Command
 checks only look at tool-call arguments, so a chat message that merely
-discusses `rm -rf /` is not flagged.
+discusses `rm -rf /` is not flagged. Extra spaces, line breaks, and
+zero-width characters are normalized before matching, so splitting a
+phrase up that way doesn't hide it.
 
 ## Trace format
 

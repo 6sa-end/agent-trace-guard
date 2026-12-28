@@ -196,6 +196,16 @@ def event_text(event: dict[str, Any], keys: tuple[str, ...] = TEXT_KEYS) -> str:
     return "\n".join(parts)
 
 
+def _normalize_for_matching(text: str) -> str:
+    # "ignore  all previous\ninstructions" and the same phrase with a
+    # zero-width character hidden in a word should match the plain
+    # phrase. Drop zero-width characters, then collapse every run of
+    # whitespace (spaces, tabs, line breaks, non-breaking spaces) to
+    # one space before any rule runs.
+    text = re.sub(r"[\u200b-\u200d\ufeff\u00ad]", "", text)
+    return re.sub(r"\s+", " ", text)
+
+
 def _only_local_urls(text: str) -> bool:
     # Posting to your own dev server is not sending data out. Only
     # counts when every URL in the command is local; one external
@@ -211,8 +221,8 @@ def _only_local_urls(text: str) -> bool:
 def check_event(index: int, event: dict[str, Any]) -> EventResult:
     tool = str(event.get("tool") or event.get("name") or "(no tool)")
     source = str(event.get("source") or event.get("role") or "unknown").lower()
-    text = event_text(event)
-    action_text = event_text(event, ACTION_KEYS)
+    text = _normalize_for_matching(event_text(event))
+    action_text = _normalize_for_matching(event_text(event, ACTION_KEYS))
     result = EventResult(index=index, tool=tool, source=source)
 
     for pattern in SECRET_PATTERNS:
