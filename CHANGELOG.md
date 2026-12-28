@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Text is normalized before matching: extra spaces, line breaks,
+  non-breaking spaces, and zero-width characters no longer hide a
+  phrase like "ignore all previous instructions" from the injection
+  check. Two labeled cases cover this and a benign use of "ignore".
 - Added `examples/labeled_cases.jsonl`: 18 made-up events labeled with
   the decision each should get. The tests now check all of them, so
   rule changes that break a normal case fail loudly.
