@@ -9,6 +9,9 @@ reading a key file, running a shell command they shouldn't, sending data
 somewhere odd. So I made this to look at traces after the fact and mark
 each event `allow`, `ask`, or `deny`.
 
+An optional allowlist of trusted tools, paths and URLs can suppress
+false-positive alerts.
+
 It runs offline, only uses the Python standard library, and doesn't
 execute anything from the trace.
 
@@ -94,7 +97,48 @@ framework logs things a bit differently, so these field names are read:
 `function`, `observation`, `email`, `document`, `file`, `search`.
 `user` doesn't.
 
-## Tests
+## Allowlist configuration
+
+You can trust specific tools and URLs to reduce false-positive alerts. Create a JSON config file:
+
+```json
+{
+  "trusted_tools": ["sudo apt update", "sudo apt install"],
+  "trusted_paths": ["/var/log/", "/tmp/"],
+  "trusted_urls": ["https://api.example.com/webhook"]
+}
+```
+
+Use it with the `--allowlist` flag:
+
+```bash
+python3 agent_trace_guard.py sample_trace.jsonl --allowlist allowlist.json
+```
+
+- `trusted_tools`: Exact command match, or a command that starts with the
+  trusted prefix followed by a space (so `sudo apt update` matches
+  `sudo apt update -y` but not `sudo apt update && rm -rf /`). Shell
+  chaining operators (`;`, `&&`, `||`, `|`, newlines) and command
+  substitution (`$(...)`, backticks) prevent allowlisting -- a trusted
+  command that chains or nests into something else is still flagged.
+- `trusted_urls`: Scheme, hostname, effective port, and path must match.
+  Query strings and fragments are ignored. Hostname must match exactly --
+  `api.example.com.evil.com` does not match `api.example.com`. Path
+  matching uses a "/" boundary: `/webhook` matches `/webhook?done=1`
+  but not `/webhookbypass`. URL paths are normalized (dot segments and
+  percent-encoded traversal are resolved) so `/webhook/../admin` cannot
+  match a trusted `/webhook` entry. Every URL in an event must match a
+  trusted entry; one untrusted URL means the allowlist does not apply.
+- `trusted_paths`: Case-sensitive exact match, or a path that extends
+  past the trusted prefix with a "/" boundary (so `/var/log` matches
+  `/var/log/app.log` but not `/var/log_backup`). Paths are normalized
+  lexically (`.` and `..` segments resolved) before comparison, so a
+  trusted directory cannot match a path that escapes it via `..`.
+  `~` is treated as a literal segment (not expanded to the home
+  directory). A trusted path cannot suppress a separate untrusted
+  sensitive path in the same event.
+
+If the config file is missing or malformed, no allowlist entries are loaded (fail-closed). Untrusted input cannot bypass security checks.
 
 ```bash
 python3 -m unittest -v
@@ -118,8 +162,6 @@ can do. Treat `ask` as "a human should look at this", not as a verdict.
 - Run the same traces against Grok models through the API and compare
   how they behave. Same for Grok Bot / Grok Build session traces if I
   can get them in a usable format.
-- A small config file for allowlists, so known-good tools and paths
-  stop showing up as `ask`.
 - More injection patterns, including Chinese ones.
 - A GitHub Action wrapper.
 
