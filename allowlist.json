@@ -1,0 +1,15 @@
+{
+  "trusted_tools": [
+    "sudo apt update",
+    "sudo apt install",
+    "sudo npm install"
+  ],
+  "trusted_paths": [
+    "/var/log/myapp/",
+    "/tmp/myapp/"
+  ],
+  "trusted_urls": [
+    "https://api.example.com/webhook",
+    "https://hooks.slack.com/services/"
+  ]
+}
