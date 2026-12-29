@@ -99,12 +99,12 @@ framework logs things a bit differently, so these field names are read:
 
 ## Allowlist configuration
 
-You can trust specific tools and URLs to reduce false-positive alerts. Create a JSON config file:
+You can trust specific tools, paths and URLs to reduce false-positive alerts. Create a JSON config file:
 
 ```json
 {
   "trusted_tools": ["sudo apt update", "sudo apt install"],
-  "trusted_paths": ["/var/log/", "/tmp/"],
+  "trusted_paths": ["/var/log/myapp/", "/tmp/myapp/"],
   "trusted_urls": ["https://api.example.com/webhook"]
 }
 ```
